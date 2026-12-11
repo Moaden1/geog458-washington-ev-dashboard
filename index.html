@@ -10,7 +10,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; display: grid; grid-template-columns: minmax(300px, 35%) 1fr; /*280px, 26% is too hard to read*/
+    body { margin: 0; display: grid; grid-template-columns: minmax(300px, 35%) 1fr; /*280px, 26% and even 30% is too hard to read*/
       font: 15px/1.6 Arial, sans-serif; background: #1a232e; color: #edf4fa; }
     #sidebar { height: 100vh; overflow-y: auto; padding: 20px; background: #26313d; }
     h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.2; }
@@ -108,7 +108,7 @@
           <button type="button" class="pill" data-radius="30">30 mi</button>
         </div>
         <div id="radius-readout" class="muted">
-          Click any charger—or pick a radius and click anywhere on the map—to check nearby charging coverage here.
+          Click any charger (or pick a radius and click anywhere on the map) to check nearby charging coverage here.
         </div>
     </div>
 
@@ -123,8 +123,8 @@
     <div id="county-chart"></div>
     <p id="chart-note"></p>
     <p id="status" role="status">Loading map and data…</p>
-    <p class="muted">County shading shows passenger EV share (% of registered vehicles).
-      Sources: WA DOL, WSDOT EV-MAP (NREL), WSDOT State Routes. By Mohamed Aden.</p>
+    <p class="muted">County shading shows passenger EV share (percent of registered vehicles).
+      Data Sources: WA DOL (registered EV's data), WSDOT EV-MAP (NREL), WSDOT State Routes</p>
   </aside>
 
   <main id="map-panel" aria-label="Washington EV adoption and charging map">
@@ -149,7 +149,7 @@
 
     map.on('load', async function() {
       try {
-        // 1. Loading county boundaries + WA DOL EV history CSV together
+        // loading county boundaries + WA DOL EV history CSV together
         const [data, evRows, highwaysData, chargersData] = await Promise.all([
           d3.json('./data/WAcounties.geojson'),
           d3.csv('./data/Electric_Vehicle_Population_Size_History_By_County_20261209.csv'),
@@ -158,7 +158,7 @@
         ]);
         const counties = data.features;
 
-        // 2. Filter CSV to WA Passenger vehicles & keep the latest month per county/year
+        // Filtering CSV to WA Passenger vehicles, keeping latest month
         const toNum = v => Number(String(v || 0).replace(/,/g, ''));
         const evByCounty = {};
         const yearSet = new Set();
@@ -190,7 +190,7 @@
         const years = Array.from(yearSet).sort((a, b) => a - b);
         const latestYear = years[years.length - 1];
 
-        // 3. Join EV stats directly onto each county feature's properties
+        // joining EV stats directly onto each county feature's properties
         counties.forEach(function(feature) {
           const hist = evByCounty[feature.properties.NAME10.toLowerCase()] || {};
           const latest = hist[latestYear] || { ev: 0, bev: 0, phev: 0, total: 0, pct: 0, dateText: '' };
@@ -205,7 +205,7 @@
           });
         });
 
-        // 4. Choropleth shaded by EV Adoption Rate (%)
+        // choropleth shaded by EV Adoption Rate (legend - dark blue to light scheme)
         const classes = [
           { min: 0, color: '#1b3246', label: 'Under 1.0%' },
           { min: 1, color: '#1f566b', label: '1.0% – 1.9%' },
@@ -230,7 +230,7 @@
           filter: ['==', ['get', 'OBJECTID'], -1],
           paint: { 'line-color': '#ffb547', 'line-width': 3 }
         });
-        // 5. Highway corridors (Interstates & US Routes only)
+        // highway corridors (Interstates & US Routes)
         map.addSource('highways', { type: 'geojson', data: highwaysData });
         map.addLayer({
           id: 'highways-line',
@@ -244,7 +244,7 @@
           }
         });
 
-        // 6. Public EV Charging Stations (rebuild WGS84 coordinates from Longitude/Latitude)
+        // Public EV Charging Stations, corrected WGS84 coordinates from Longitude/Latitude
         chargersData.features = chargersData.features.filter(
           f => f.properties.Longitude != null && f.properties.Latitude != null
         );
@@ -280,7 +280,7 @@
           }
         });
         
-        // 7. Turf.js coverage radius source & layers (placed under charger dots)
+        // Turf.js coverage radius source & layers (placed under charger dots)
         const emptyGeoJSON = { type: 'FeatureCollection', features: [] };
         map.addSource('radius-buffer', { type: 'geojson', data: emptyGeoJSON });
         map.addLayer({
@@ -395,7 +395,7 @@
           });
         });
 
-        // Corridor quick-jump buttons (map.flyTo)
+        // Corridor quick-jump buttons (map.flyTo())
         const corridors = {
           i5: { center: [-122.33, 47.45], zoom: 8.6 },
           i90: { center: [-119.9, 47.25], zoom: 7.3 },
@@ -411,7 +411,8 @@
             }
           });
         });
-//step 5 
+
+
         const rows = d3.select('#legend').selectAll('.legend-row')
           .data(classes).join('div').attr('class', 'legend-row');
         rows.append('span').attr('class', 'swatch').style('background-color', d => d.color);
@@ -470,7 +471,7 @@
           updateLinkedChart(features);
         }
 
-        // Hover + click
+        // User hover and click
         highlightCounties = function(features) {
           const ids = features.map(feature => feature.properties.OBJECTID);
           const inFocus = ['in', ['get', 'OBJECTID'], ['literal', ids]];
@@ -531,7 +532,7 @@
         map.getCanvas().style.cursor = '';
         popup.remove();
       }); 
-      //todo: unpin charger pins once selected, add text i nreadou t indicate to users in doing as such. 
+      //todo: unpin charger pins once selected, add text i nreadou t indicate to users in doing as such.
 
       map.on('click', function(event) {
           const chargerHit = map.queryRenderedFeatures(event.point, { layers: ['chargers-circle'] })[0];
@@ -555,7 +556,7 @@
 
           const countyHit = map.queryRenderedFeatures(event.point, { layers: ['county-fill'] })[0];
 
-          // Clicking empty space outside WA unpins both counties + any active chargers and radius'
+          // Clicking empty space outside WA unpins both counties alongside any active chargers and radius'
           if (!countyHit) {
             clearRadius();
             selectedCounty = null;
@@ -566,7 +567,7 @@
             return;
           }
 
-          // If a radius mode (5 / 15 / 30 mi) is active, clicking inside a county checks that pin
+          // If a radius mode is selected, clicking inside a county checks that pin
           if (radiusMiles > 0) {
             selectedCharger = null;
             const coords = [event.lngLat.lng, event.lngLat.lat];
@@ -594,7 +595,7 @@
           if (document.getElementById('map-panel').contains(event.target)) return;
           selectedCounty = null;
           hoveredCounty = null;
-          // can also click empty space to unpin selected charging pin
+          // users can also click empty space to unpin selected charging pin
           clearRadius();
           updateDashboard();
         });
@@ -699,7 +700,7 @@
               ev: d3.sum(features, feature => +feature.properties['ev_' + year])
             };
           });
-          chartTitle.text(`${label} EV growth (${years[0]}–${latestYear})`);
+          chartTitle.text(`${label} EV growth (${years[0]}-${latestYear})`);
           svg.attr('aria-label', `${label} EV growth trend`);
           y.domain([0, d3.max(series, d => d.ev) || 1]).nice();
           yAxis.call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('~s')));
