@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Washington EV Growth Dashboard</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; grid-template-columns: minmax(300px, 35%) 1fr; /*280px, 26% is too hard to read*/
+      font: 15px/1.6 Arial, sans-serif; background: #1a232e; color: #edf4fa; }
+    #sidebar { height: 100vh; overflow-y: auto; padding: 20px; background: #26313d; }
+    h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.2; }
+    h2 { margin: 20px 0 6px; font-size: 22px; }
+    p { margin: 8px 0; }
+    .muted, #status, #search-status, #chart-note { color: #c5d0dc; font-size: 13px; }
+    #county-count { color: #ffb547; font-size: 36px; line-height: 1.2; margin: 4px 0; }
+    #county-filter { position: relative; margin-top: 16px; }
+    label { display: block; margin-bottom: 6px; font-size: 14px; }
+    input { width: 100%; padding: 9px 10px; font: inherit; border: 1px solid #91a7ba;
+      border-radius: 5px; background: #33485b; color: white; }
+    input::placeholder { color: #c5d0dc; }
+    #county-options { position: absolute; top: 72px; left: 0; right: 0; z-index: 5;
+      max-height: 220px; overflow-y: auto; padding: 5px; background: #33485b;
+      border: 1px solid #91a7ba; border-radius: 5px; box-shadow: 0 8px 20px #0006; }
+    #county-options button { display: block; width: 100%; padding: 8px; border: 0;
+      color: white; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+    #county-options button:hover, #county-options button:focus-visible { background: #526d84; }
+    :focus-visible { outline: 2px solid #ffb547; outline-offset: 2px; }
+    #county-chart svg { width: 100%; height: auto; display: block; }
+    #county-chart text { fill: #dce4ed; font-size: 11px; }
+    #county-chart .domain, #county-chart .tick line { stroke: #8595a5; }
+    #map-panel { position: relative; min-width: 0; height: 100vh; color: #edf4fa; }
+    #map { position: absolute; inset: 0; }
+    #legend { position: absolute; right: 12px; bottom: 40px; padding: 12px 14px;
+      border-radius: 5px; background: rgba(26, 35, 46, 0.92); color: #edf4fa;
+      border: 1px solid #3c4d5e; font-size: 12px; }
+    #legend h2 { margin: 0 0 6px; font-size: 13px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+    .swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid rgba(255, 255, 255, 0.25); }
+    .mapboxgl-popup-content { background: #1e2935; color: #edf4fa;
+      border: 1px solid #3c4d5e; font-size: 12px; padding: 8px 10px; }
+    .mapboxgl-popup-tip { border-top-color: #1e2935; }
+    /* Button and legend styles */
+    .control-group { margin-top: 14px; }
+    .control-label { font-size: 13px; color: #c5d0dc; margin: 0 0 6px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { padding: 5px 9px; border: 1px solid #526d84; border-radius: 4px;
+      background: #33485b; color: #edf4fa; font-size: 12px; cursor: pointer; }
+    .pill:hover { background: #445f77; }
+    .pill.active { background: #ffb547; color: #1a232e; border-color: #ffb547; font-weight: bold; }
+    .legend-divider { border: 0; border-top: 1px solid #3c4d5e; margin: 8px 0; }
+    .dot-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #111827; }
+    .line-swatch { display: inline-block; width: 14px; height: 3px; background: #cbd5e1; }
+    #radius-readout { margin-top: 8px; padding: 9px 10px; border-radius: 5px;
+        background: #1e2935; border: 1px solid #3c4d5e; font-size: 12.5px; line-height: 1.5; }
+    #radius-readout strong { color: #ffb547; }
+    @media (max-width: 720px) {
+      body { display: block; } #sidebar { height: auto; } #map-panel { height: 65vh; min-height: 400px; }
+    }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>Washington EV Growth Dashboard</h1>
+    <p>EV adoption &amp; public charging access across Washington (by County)</p>
+    <p class="muted">Hover to preview a county or charger. Click to pin (selected charger in sidebar). 
+        Click the same charger, empty space outside WA, or "Off" to unpin.</p>    
+
+    <div id="county-filter">
+      <label for="county-search">Find a county</label>
+      <input id="county-search" type="search" placeholder="Search counties, e.g. King" autocomplete="off"
+        aria-controls="county-options" aria-expanded="false" aria-describedby="search-status">
+      <div id="county-options" role="group" aria-label="County search results" hidden></div>
+      <p id="search-status" role="status"></p>
+    </div>
+
+    <div id="charger-controls" class="control-group">
+        <p class="control-label">Filter public chargers · <span id="charger-count">…</span></p>
+        <div class="pill-row">
+          <button type="button" class="pill active" data-filter="all">All</button>
+          <button type="button" class="pill" data-filter="DC Fast">DC Fast (L3)</button>
+          <button type="button" class="pill" data-filter="Level 2">Level 2</button>
+          <button type="button" class="pill" data-filter="Level 1">Level 1</button>
+          <button type="button" class="pill" data-filter="Tesla">Tesla</button>
+        </div>
+      </div>
+  
+    <div id="corridor-controls" class="control-group">
+      <p class="control-label">Fly to corridor</p>
+      <div class="pill-row">
+        <button type="button" class="pill" data-corridor="i5">I-5 Puget Sound</button>
+        <button type="button" class="pill" data-corridor="i90">I-90 East–West</button>
+        <button type="button" class="pill" data-corridor="us101">US-101 Olympic</button>
+        <button type="button" class="pill" data-corridor="wa">Reset WA</button>
+      </div>
+    </div>
+
+    <div id="radius-controls" class="control-group">
+        <p class="control-label">Coverage radius tool (Turf.js)</p>
+        <div class="pill-row">
+          <button type="button" class="pill active" data-radius="0">Off</button>
+          <button type="button" class="pill" data-radius="5">5 mi</button>
+          <button type="button" class="pill" data-radius="15">15 mi</button>
+          <button type="button" class="pill" data-radius="30">30 mi</button>
+        </div>
+        <div id="radius-readout" class="muted">
+          Click any charger—or pick a radius and click anywhere on the map—to check nearby charging coverage here.
+        </div>
+    </div>
+
+    <div aria-live="polite">
+      <h2 id="placename">Washington</h2>
+      <p class="muted">Registered EVs · <span id="selection-mode">All counties</span></p>
+      <p id="county-count">Loading…</p>
+      <p id="ev-breakdown" class="muted"></p>
+    </div>
+
+    <h2 style="font-size:17px">EV growth trend</h2>
+    <div id="county-chart"></div>
+    <p id="chart-note"></p>
+    <p id="status" role="status">Loading map and data…</p>
+    <p class="muted">County shading shows passenger EV share (% of registered vehicles).
+      Sources: WA DOL, WSDOT EV-MAP (NREL), WSDOT State Routes. By Mohamed Aden.</p>
+  </aside>
+
+  <main id="map-panel" aria-label="Washington EV adoption and charging map">
+    <div id="map"></div>
+    <div id="legend"><h2>EV Adoption Rate (%)</h2></div>
+  </main>
+
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoibW9hZGVuIiwiYSI6ImNtdms5cnBodTBwNG0yeHB4ZDR2ZWZwczIifQ.JqL18FAFo_Qk4YwNZZpMLA';
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/dark-v11',
+      bounds: [[-124.85, 45.5], [-116.85, 49.05]],
+      fitBoundsOptions: { padding: 30 }
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+    map.addControl(new mapboxgl.ScaleControl({ maxWidth: 120, unit: 'imperial' }), 'bottom-left');
+    map.on('error', function(event) {
+      document.getElementById('status').textContent = 'Map error: check the token and connection.';
+      console.error(event.error);
+    });
+
+    map.on('load', async function() {
+      try {
+        // 1. Loading county boundaries + WA DOL EV history CSV together
+        const [data, evRows, highwaysData, chargersData] = await Promise.all([
+          d3.json('./data/WAcounties.geojson'),
+          d3.csv('./data/Electric_Vehicle_Population_Size_History_By_County_20261209.csv'),
+          d3.json('./data/WSDOTHistoricStateRouteData500K_2025_-3098571539728222221.geojson'),
+          d3.json('./data/wapublicchargestations.geojson')
+        ]);
+        const counties = data.features;
+
+        // 2. Filter CSV to WA Passenger vehicles & keep the latest month per county/year
+        const toNum = v => Number(String(v || 0).replace(/,/g, ''));
+        const evByCounty = {};
+        const yearSet = new Set();
+
+        evRows.forEach(function(row) {
+          if ((row.State || '').trim() !== 'WA') return;
+          if ((row['Vehicle Primary Use'] || '').trim() !== 'Passenger') return;
+          const key = (row.County || '').trim().toLowerCase();
+          const dt = new Date(row.Date);
+          if (!key || isNaN(dt)) return;
+
+          const yr = dt.getFullYear();
+          yearSet.add(yr);
+          if (!evByCounty[key]) evByCounty[key] = {};
+
+          if (!evByCounty[key][yr] || dt > evByCounty[key][yr].date) {
+            evByCounty[key][yr] = {
+              date: dt,
+              dateText: row.Date.trim(),
+              ev: toNum(row['Electric Vehicle (EV) Total']),
+              bev: toNum(row['Battery Electric Vehicles (BEVs)']),
+              phev: toNum(row['Plug-In Hybrid Electric Vehicles (PHEVs)']),
+              total: toNum(row['Total Vehicles']),
+              pct: toNum(row['Percent Electric Vehicles'])
+            };
+          }
+        });
+
+        const years = Array.from(yearSet).sort((a, b) => a - b);
+        const latestYear = years[years.length - 1];
+
+        // 3. Join EV stats directly onto each county feature's properties
+        counties.forEach(function(feature) {
+          const hist = evByCounty[feature.properties.NAME10.toLowerCase()] || {};
+          const latest = hist[latestYear] || { ev: 0, bev: 0, phev: 0, total: 0, pct: 0, dateText: '' };
+          feature.properties.ev_total = latest.ev;
+          feature.properties.bev = latest.bev;
+          feature.properties.phev = latest.phev;
+          feature.properties.total_vehicles = latest.total;
+          feature.properties.ev_pct = latest.pct;
+          feature.properties.latest_date = latest.dateText;
+          years.forEach(function(yr) {
+            feature.properties['ev_' + yr] = hist[yr] ? hist[yr].ev : 0;
+          });
+        });
+
+        // 4. Choropleth shaded by EV Adoption Rate (%)
+        const classes = [
+          { min: 0, color: '#1b3246', label: 'Under 1.0%' },
+          { min: 1, color: '#1f566b', label: '1.0% – 1.9%' },
+          { min: 2, color: '#1c7d87', label: '2.0% – 3.4%' },
+          { min: 3.5, color: '#2ea89c', label: '3.5% – 4.9%' },
+          { min: 5, color: '#7ce0c3', label: '5.0% or more' }
+        ];
+        const fillColor = ['step', ['get', 'ev_pct'], classes[0].color];
+        classes.slice(1).forEach(group => fillColor.push(group.min, group.color));
+
+        map.addSource('counties', { type: 'geojson', data: data });
+        map.addLayer({
+          id: 'county-fill', type: 'fill', source: 'counties',
+          paint: { 'fill-color': fillColor, 'fill-opacity': 0.78 }
+        });
+        map.addLayer({
+          id: 'county-border', type: 'line', source: 'counties',
+          paint: { 'line-color': '#4c5265', 'line-width': 0.8 }
+        });
+        map.addLayer({
+          id: 'county-focus', type: 'line', source: 'counties',
+          filter: ['==', ['get', 'OBJECTID'], -1],
+          paint: { 'line-color': '#ffb547', 'line-width': 3 }
+        });
+        // 5. Highway corridors (Interstates & US Routes only)
+        map.addSource('highways', { type: 'geojson', data: highwaysData });
+        map.addLayer({
+          id: 'highways-line',
+          type: 'line',
+          source: 'highways',
+          filter: ['in', ['get', 'RT_TYPEA'], ['literal', ['IS', 'US']]],
+          paint: {
+            'line-color': ['match', ['get', 'RT_TYPEA'], 'IS', '#e2e8f0', '#94a3b8'],
+            'line-width': ['match', ['get', 'RT_TYPEA'], 'IS', 2, 1.1],
+            'line-opacity': ['match', ['get', 'RT_TYPEA'], 'IS', 0.72, 0.42]
+          }
+        });
+
+        // 6. Public EV Charging Stations (rebuild WGS84 coordinates from Longitude/Latitude)
+        chargersData.features = chargersData.features.filter(
+          f => f.properties.Longitude != null && f.properties.Latitude != null
+        );
+        chargersData.features.forEach(function(f) {
+          const p = f.properties;
+          f.geometry = { type: 'Point', coordinates: [+p.Longitude, +p.Latitude] };
+          const dcfc = +p.EV_DC_Fast_Ports || 0;
+          const l2 = +p.EV_Level2_EVSE_Ports || 0;
+          p.charger_level = dcfc > 0 ? 'DC Fast' : l2 > 0 ? 'Level 2' : 'Level 1';
+          p.is_tesla = (p.EV_Network || '').toLowerCase().includes('tesla');
+        });
+
+        map.addSource('chargers', { type: 'geojson', data: chargersData });
+        map.addLayer({
+          id: 'chargers-circle',
+          type: 'circle',
+          source: 'chargers',
+          paint: {
+            'circle-color': [
+              'match', ['get', 'charger_level'],
+              'DC Fast', '#ff5964',
+              'Level 2', '#ffd166',
+              '#c77dff'
+            ],
+            'circle-radius': [
+              'interpolate', ['linear'], ['zoom'],
+              5, ['match', ['get', 'charger_level'], 'DC Fast', 3.5, 'Level 2', 2.2, 1.8],
+              10, ['match', ['get', 'charger_level'], 'DC Fast', 6.5, 'Level 2', 4.2, 3.2]
+            ],
+            'circle-stroke-color': '#111827',
+            'circle-stroke-width': 0.8,
+            'circle-opacity': 0.9
+          }
+        });
+        
+        // 7. Turf.js coverage radius source & layers (placed under charger dots)
+        const emptyGeoJSON = { type: 'FeatureCollection', features: [] };
+        map.addSource('radius-buffer', { type: 'geojson', data: emptyGeoJSON });
+        map.addLayer({
+          id: 'radius-fill',
+          type: 'fill',
+          source: 'radius-buffer',
+          paint: { 'fill-color': '#ffb547', 'fill-opacity': 0.16 }
+        }, 'chargers-circle');
+        map.addLayer({
+          id: 'radius-outline',
+          type: 'line',
+          source: 'radius-buffer',
+          paint: { 'line-color': '#ffb547', 'line-width': 2, 'line-dasharray': [3, 2] }
+        }, 'chargers-circle');
+
+        let radiusMiles = 0;
+        let selectedCharger = null;
+        let lastRadiusPoint = null;
+        let lastRadiusLabel = '';
+        const radiusReadout = document.getElementById('radius-readout');
+
+        function clearRadius() {
+            selectedCharger = null;
+            radiusMiles = 0;
+            lastRadiusPoint = null;
+            lastRadiusLabel = '';
+            setRadiusButtons(0);
+            map.getSource('radius-buffer').setData(emptyGeoJSON);
+            radiusReadout.textContent = 
+                'Click any charger—or pick a radius and click anywhere on the map—to check nearby charging coverage.';
+        }
+
+        function runRadiusCheck(coords, label) {
+            lastRadiusPoint = coords;
+            lastRadiusLabel = label;
+
+            // Building geodesic circle in miles via Turf.js
+            const circle = turf.circle(coords, radiusMiles, { steps: 64, units: 'miles' });
+            map.getSource('radius-buffer').setData(circle);
+
+            let inRange = 0, dcfc = 0, l2 = 0, tesla = 0;
+            let nearestDcfc = null;
+            let minDcfcDist = Infinity;
+
+            chargersData.features.forEach(function(f) {
+                const dist = turf.distance(coords, f.geometry.coordinates, { units: 'miles' });
+                if (dist <= radiusMiles) {
+                inRange++;
+                if (f.properties.charger_level === 'DC Fast') dcfc++;
+                else if (f.properties.charger_level === 'Level 2') l2++;
+                if (f.properties.is_tesla) tesla++;
+                }
+                if (f.properties.charger_level === 'DC Fast' && dist < minDcfcDist) {
+                    minDcfcDist = dist;
+                    nearestDcfc = f.properties;
+                }
+            });
+
+            radiusReadout.innerHTML =
+            `<strong>${label}</strong> (${radiusMiles}-mi radius)<br>` +
+            `Stations in range: <strong>${d3.format(',')(inRange)}</strong> ` +
+            `(DC Fast: ${dcfc} · L2: ${l2} · Tesla: ${tesla})<br>` +
+            (nearestDcfc
+                ? `Nearest DC Fast: ${minDcfcDist.toFixed(1)} mi (${nearestDcfc.City || nearestDcfc.Station_Name})<br>`
+                : '') +
+            `<span class="muted">Click this pin again, empty space outside WA, or "Off" to unpin.</span>`;
+        }
+
+        function setRadiusButtons(miles) {
+          document.querySelectorAll('#radius-controls .pill').forEach(function(b) {
+            b.classList.toggle('active', Number(b.dataset.radius) === miles);
+          });
+        }
+
+        document.querySelectorAll('#radius-controls .pill').forEach(function(btn) {
+          btn.addEventListener('click', function() {
+            radiusMiles = Number(btn.dataset.radius);
+            setRadiusButtons(radiusMiles);
+            if (radiusMiles === 0) {
+              clearRadius();
+            } else if (lastRadiusPoint) {
+              runRadiusCheck(lastRadiusPoint, lastRadiusLabel);
+            } else {
+              radiusReadout.textContent =
+                `Radius set to ${radiusMiles} mi — click anywhere on the map to analyze coverage.`;
+            }
+          });
+        });
+
+        // Charger filter pills
+        document.getElementById('charger-count').textContent =
+          d3.format(',')(chargersData.features.length) + ' stations';
+
+        document.querySelectorAll('#charger-controls .pill').forEach(function(btn) {
+          btn.addEventListener('click', function() {
+            document.querySelectorAll('#charger-controls .pill').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            const mode = btn.dataset.filter;
+            let visibleCount = chargersData.features.length;
+
+            if (mode === 'all') {
+              map.setFilter('chargers-circle', null);
+            } else if (mode === 'Tesla') {
+              map.setFilter('chargers-circle', ['==', ['get', 'is_tesla'], true]);
+              visibleCount = chargersData.features.filter(f => f.properties.is_tesla).length;
+            } else {
+              map.setFilter('chargers-circle', ['==', ['get', 'charger_level'], mode]);
+              visibleCount = chargersData.features.filter(f => f.properties.charger_level === mode).length;
+            }
+            document.getElementById('charger-count').textContent =
+              d3.format(',')(visibleCount) + ' stations';
+          });
+        });
+
+        // Corridor quick-jump buttons (map.flyTo)
+        const corridors = {
+          i5: { center: [-122.33, 47.45], zoom: 8.6 },
+          i90: { center: [-119.9, 47.25], zoom: 7.3 },
+          us101: { center: [-123.7, 47.55], zoom: 7.7 }
+        };
+        document.querySelectorAll('#corridor-controls .pill').forEach(function(btn) {
+          btn.addEventListener('click', function() {
+            const key = btn.dataset.corridor;
+            if (key === 'wa') {
+              map.fitBounds([[-124.85, 45.5], [-116.85, 49.05]], { padding: 30, duration: 1200 });
+            } else {
+              map.flyTo({ ...corridors[key], speed: 1.1, essential: true });
+            }
+          });
+        });
+//step 5 
+        const rows = d3.select('#legend').selectAll('.legend-row')
+          .data(classes).join('div').attr('class', 'legend-row');
+        rows.append('span').attr('class', 'swatch').style('background-color', d => d.color);
+        rows.append('span').text(d => d.label);
+        // charger and highway keys
+        const legend = d3.select('#legend');
+        legend.append('hr').attr('class', 'legend-divider');
+        legend.append('h2').text('Charging & Corridors');
+        [
+          { cls: 'dot-swatch', color: '#ff5964', label: 'DC Fast Charging (Level 3)' },
+          { cls: 'dot-swatch', color: '#ffd166', label: 'Level 2 Charger' },
+          { cls: 'dot-swatch', color: '#c77dff', label: 'Level 1 Charger' },
+          { cls: 'line-swatch', color: '#e2e8f0', label: 'Interstate / U.S. Route' }
+        ].forEach(function(item) {
+          const row = legend.append('div').attr('class', 'legend-row');
+          row.append('span').attr('class', item.cls).style('background-color', item.color);
+          row.append('span').text(item.label);
+        });
+
+        let matchingCounties = counties;
+        let hoveredCounty = null;
+        let selectedCounty = null;
+        let highlightCounties = function(features) {};
+        let updateLinkedChart = function(features) {};
+
+        function areaLabel(features) {
+          if (!features.length) return 'No matching counties';
+          if (features.length === counties.length) return 'Washington';
+          if (features.length === 1) return features[0].properties.NAMELSAD10;
+          return 'Matching counties (' + features.length + ')';
+        }
+
+        function updateDashboard() {
+          const features = selectedCounty ? [selectedCounty]
+            : hoveredCounty ? [hoveredCounty] : matchingCounties;
+          document.getElementById('placename').textContent = areaLabel(features);
+
+          if (features.length) {
+            const totalEv = d3.sum(features, f => f.properties.ev_total);
+            const totalBev = d3.sum(features, f => f.properties.bev);
+            const totalPhev = d3.sum(features, f => f.properties.phev);
+            const totalVeh = d3.sum(features, f => f.properties.total_vehicles);
+            const pct = totalVeh ? ((totalEv / totalVeh) * 100).toFixed(2) : '0.00';
+
+            document.getElementById('county-count').textContent = d3.format(',')(totalEv);
+            document.getElementById('ev-breakdown').textContent =
+              `Adoption: ${pct}% · BEV: ${d3.format(',')(totalBev)} · PHEV: ${d3.format(',')(totalPhev)}`;
+          } else {
+            document.getElementById('county-count').textContent = '—';
+            document.getElementById('ev-breakdown').textContent = '';
+          }
+
+          document.getElementById('selection-mode').textContent = selectedCounty ? 'Pinned county'
+            : hoveredCounty ? 'Hover preview' : features.length === counties.length ? 'All counties' : 'Search results';
+          highlightCounties(features);
+          updateLinkedChart(features);
+        }
+
+        // Hover + click
+        highlightCounties = function(features) {
+          const ids = features.map(feature => feature.properties.OBJECTID);
+          const inFocus = ['in', ['get', 'OBJECTID'], ['literal', ids]];
+          map.setPaintProperty('county-fill', 'fill-opacity', ['case', inFocus, 0.78, 0.14]);
+          map.setPaintProperty('county-border', 'line-opacity', ['case', inFocus, 1, 0.18]);
+          map.setFilter('county-focus', features.length === counties.length
+            ? ['==', ['get', 'OBJECTID'], -1] : inFocus);
+        };
+
+        const popup = new mapboxgl.Popup({ closeButton: false, closeOnClick: false });
+        // 
+        map.on('mousemove', 'county-fill', function(event) {
+          if (map.queryRenderedFeatures(event.point, { layers: ['chargers-circle'] }).length) return; //avoiding county hover popup overwriting charger pin hover popup 
+          const id = event.features[0].properties.OBJECTID;
+          const feature = matchingCounties.find(county => county.properties.OBJECTID === id) || null;
+          if (feature) {
+            const p = feature.properties;
+            popup.setLngLat(event.lngLat)
+              .setHTML(
+                `<strong>${p.NAMELSAD10}</strong><br>` +
+                `EV Share: <strong>${p.ev_pct.toFixed(2)}%</strong><br>` +
+                `Total EVs: ${d3.format(',')(p.ev_total)}<br>` + // total evs = bev + phev
+                `BEV: ${d3.format(',')(p.bev)} · PHEV: ${d3.format(',')(p.phev)}`
+              )
+              .addTo(map);
+          } else {
+            popup.remove();
+          }
+          map.getCanvas().style.cursor = feature ? 'pointer' : '';
+          if (selectedCounty || hoveredCounty === feature) return;
+          hoveredCounty = feature;
+          updateDashboard();
+        });
+
+        map.on('mouseleave', 'county-fill', function() {
+          map.getCanvas().style.cursor = '';
+          popup.remove();
+          if (selectedCounty || !hoveredCounty) return;
+          hoveredCounty = null;
+          updateDashboard();
+        });
+
+        // Charger pin hover popup
+        map.on('mousemove', 'chargers-circle', function(event) {
+        const p = event.features[0].properties;
+        map.getCanvas().style.cursor = 'pointer';
+        popup.setLngLat(event.features[0].geometry.coordinates)
+          .setHTML(
+            `<strong>${p.Station_Name}</strong><br>` +
+            `${p.City || ''} · ${p.EV_Network || 'Non-Networked'}<br>` +
+            `Level: <strong>${p.charger_level}</strong><br>` +
+            `Ports — DC Fast: ${+p.EV_DC_Fast_Ports || 0} · L2: ${+p.EV_Level2_EVSE_Ports || 0} · L1: ${+p.EV_Level1_EVSE_Ports || 0}`
+          )
+          .addTo(map);
+      });
+
+      map.on('mouseleave', 'chargers-circle', function() {
+        map.getCanvas().style.cursor = '';
+        popup.remove();
+      }); 
+      //todo: unpin charger pins once selected, add text i nreadou t indicate to users in doing as such. 
+
+      map.on('click', function(event) {
+          const chargerHit = map.queryRenderedFeatures(event.point, { layers: ['chargers-circle'] })[0];
+
+          // Clicking a charger pins it (15-mi default) and clicking the same pin again unpins it (rather than outside map)
+          if (chargerHit) {
+            const chargerId = chargerHit.properties.Station_Id || chargerHit.properties.OBJECTID;
+            if (selectedCharger === chargerId) {
+              clearRadius();
+              return;
+            }
+            selectedCharger = chargerId;
+            if (radiusMiles === 0) {
+              radiusMiles = 15;
+              setRadiusButtons(15);
+            }
+            const coords = chargerHit.geometry.coordinates.slice();
+            runRadiusCheck(coords, chargerHit.properties.Station_Name);
+            return;
+          }
+
+          const countyHit = map.queryRenderedFeatures(event.point, { layers: ['county-fill'] })[0];
+
+          // Clicking empty space outside WA unpins both counties + any active chargers and radius'
+          if (!countyHit) {
+            clearRadius();
+            selectedCounty = null;
+            hoveredCounty = null;
+            document.getElementById('county-options').hidden = true;
+            document.getElementById('county-search').setAttribute('aria-expanded', 'false');
+            updateDashboard();
+            return;
+          }
+
+          // If a radius mode (5 / 15 / 30 mi) is active, clicking inside a county checks that pin
+          if (radiusMiles > 0) {
+            selectedCharger = null;
+            const coords = [event.lngLat.lng, event.lngLat.lat];
+            runRadiusCheck(coords, countyHit.properties.NAMELSAD10 + ' point');
+            return;
+          }
+
+          // County pinning
+          selectedCounty = matchingCounties.find(
+            county => county.properties.OBJECTID === countyHit.properties.OBJECTID
+          ) || null;
+          hoveredCounty = null;
+          document.getElementById('county-options').hidden = true;
+          document.getElementById('county-search').setAttribute('aria-expanded', 'false');
+          updateDashboard();
+        });
+
+        document.addEventListener('click', function(event) {
+            if (document.getElementById('county-filter').contains(event.target) ||
+            document.getElementById('charger-controls').contains(event.target) ||
+            document.getElementById('corridor-controls').contains(event.target) ||
+            document.getElementById('radius-controls').contains(event.target)) return;
+          document.getElementById('county-options').hidden = true;
+          document.getElementById('county-search').setAttribute('aria-expanded', 'false');
+          if (document.getElementById('map-panel').contains(event.target)) return;
+          selectedCounty = null;
+          hoveredCounty = null;
+          // can also click empty space to unpin selected charging pin
+          clearRadius();
+          updateDashboard();
+        });
+
+        // Search filter
+        const search = document.getElementById('county-search');
+        const options = document.getElementById('county-options');
+        const searchStatus = document.getElementById('search-status');
+        const sortedCounties = counties.slice().sort((a, b) =>
+          a.properties.NAMELSAD10.localeCompare(b.properties.NAMELSAD10));
+
+        function renderOptions() {
+          options.replaceChildren();
+          sortedCounties.filter(feature => matchingCounties.includes(feature)).forEach(function(feature) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = feature.properties.NAMELSAD10;
+            function preview() {
+              if (selectedCounty || hoveredCounty === feature) return;
+              hoveredCounty = feature;
+              updateDashboard();
+            }
+            function endPreview() {
+              if (selectedCounty || !hoveredCounty) return;
+              hoveredCounty = null;
+              updateDashboard();
+            }
+            button.addEventListener('mouseenter', preview);
+            button.addEventListener('focus', preview);
+            button.addEventListener('mouseleave', endPreview);
+            button.addEventListener('blur', endPreview);
+            button.addEventListener('click', function() {
+              selectedCounty = feature;
+              hoveredCounty = null;
+              options.hidden = true;
+              search.setAttribute('aria-expanded', 'false');
+              updateDashboard();
+            });
+            options.append(button);
+          });
+          searchStatus.textContent = matchingCounties.length
+            ? matchingCounties.length + ' of ' + counties.length + ' counties match. Clear the search to restore all.'
+            : 'No counties match. Try another name.';
+          if (!matchingCounties.length) options.textContent = 'No counties found';
+        }
+
+        function openOptions() {
+          renderOptions();
+          options.hidden = false;
+          search.setAttribute('aria-expanded', 'true');
+        }
+
+        search.addEventListener('focus', openOptions);
+        search.addEventListener('click', openOptions);
+        search.addEventListener('input', function() {
+          const query = search.value.trim().toLowerCase();
+          matchingCounties = counties.filter(feature =>
+            feature.properties.NAMELSAD10.toLowerCase().includes(query));
+          selectedCounty = null;
+          hoveredCounty = null;
+          openOptions();
+          updateDashboard();
+        });
+        search.addEventListener('keydown', function(event) {
+          if (event.key === 'Escape') {
+            options.hidden = true;
+            search.setAttribute('aria-expanded', 'false');
+            hoveredCounty = null;
+            updateDashboard();
+          }
+        });
+        renderOptions();
+
+        // Linked D3 chart (showing 2017 through 2026 (ev) growth)
+        const margin = { top: 18, right: 20, bottom: 36, left: 56 };
+        const width = 440 - margin.left - margin.right;
+        const height = 260 - margin.top - margin.bottom;
+        const svg = d3.select('#county-chart').append('svg')
+          .attr('viewBox', '0 0 440 260').attr('role', 'img');
+        const chartTitle = svg.append('title');
+        const chart = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
+        const x = d3.scaleLinear().domain([years[0], latestYear]).range([0, width]);
+        const y = d3.scaleLinear().range([height, 0]);
+        chart.append('g').attr('transform', 'translate(0,' + height + ')')
+          .call(d3.axisBottom(x).ticks(5).tickFormat(d3.format('d')));
+        const yAxis = chart.append('g');
+        const path = chart.append('path').attr('fill', 'none').attr('stroke', '#ffb547').attr('stroke-width', 3);
+        const dots = chart.append('g');
+        const line = d3.line().x(d => x(d.year)).y(d => y(d.ev));
+
+        updateLinkedChart = function(features) {
+          const label = areaLabel(features);
+          document.getElementById('chart-note').textContent = features.length
+            ? `${label}: registered passenger EVs (${years[0]}–${latestYear}).`
+            : 'No matching counties. Clear or change the search to draw a graph.';
+          svg.style('display', features.length ? 'block' : 'none');
+          if (!features.length) return;
+
+          const series = years.map(function(year) {
+            return {
+              year: year,
+              ev: d3.sum(features, feature => +feature.properties['ev_' + year])
+            };
+          });
+          chartTitle.text(`${label} EV growth (${years[0]}–${latestYear})`);
+          svg.attr('aria-label', `${label} EV growth trend`);
+          y.domain([0, d3.max(series, d => d.ev) || 1]).nice();
+          yAxis.call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('~s')));
+          path.datum(series).attr('d', line);
+          dots.selectAll('circle').data(series, d => d.year).join('circle')
+            .attr('r', 3.5).attr('fill', '#ffb547')
+            .attr('cx', d => x(d.year)).attr('cy', d => y(d.ev))
+            .selectAll('title').data(d => [d]).join('title')
+            .text(d => d.year + ': ' + d3.format(',')(d.ev) + ' EVs');
+        };
+
+        updateDashboard();
+        document.getElementById('status').textContent =
+          `${counties.length} counties loaded (data through ${counties[0].properties.latest_date || latestYear}).`;
+      } catch (error) {
+        document.getElementById('status').textContent = 'Unable to load dashboard: ' + error.message;
+        console.error(error);
+      }
+    });
+  </script>
+</body>
+</html>
