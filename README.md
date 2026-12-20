@@ -2,8 +2,8 @@
 
 **By:** Mohamed Aden  
 **For:** GEOG 458 — Advanced Digital Geographies (Autumn 2026)  
-**Live Dashboard:** https://moaden1.github.io/geog458-washington-ev-dashboard/  
-**GitHub Repository:** https://github.com/Moaden1/geog458-washington-ev-dashboard  
+
+**Live Dashboard Here -->** https://moaden1.github.io/geog458-washington-ev-dashboard/  
 
 ---
 
