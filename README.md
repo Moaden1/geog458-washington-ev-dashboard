@@ -11,7 +11,7 @@
 
 Washington is one of the leading states for electric vehicle (EV) adoption in the United States, reaching 287,391 registered passenger EVs (6.01% of all registered passenger vehicles in WA) as of October 31, 2026. Statewide totals hide a sharp geographic divide on the other hand. Adoption and public charging infrastructure are heavily concentrated along the I-5 Puget Sound corridor, while rural counties in eastern Washington and along the Olympic Peninsula face far lower adoption rates and wide gaps between fast-charging stations.
 
-The main intention of this dashboard is to bring passenger EV adoption, 10-year county-level growth trends (2017–2026), highway corridors, and public charging infrastructure into one coordinated interactive page. As opposed to forcing viewers and users to read adoption tables and charging maps separately, the dashboard lets users compare where EVs are growing fastest against where Level 1, Level 2, and DC Fast (Level 3) chargers actually exist—and test real-world charging coverage anywhere in the state using interactive geodesic radius queries.
+The main intention of this dashboard is to bring passenger EV adoption, 10-year county-level growth trends (2017–2026), highway corridors, and public charging infrastructure into one coordinated interactive page. As opposed to forcing viewers and users to read adoption tables and charging maps separately, the dashboard lets users compare where EVs are growing fastest against where Level 1, Level 2, and DC Fast (Level 3) chargers actually exist, testing real-world charging coverage anywhere in the state using interactive geodesic radius queries.
 
 ---
 
